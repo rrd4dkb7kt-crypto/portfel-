@@ -4,7 +4,7 @@ import * as C from './calc.js';
 import * as S from './store.js';
 import { demoPrices, demoData } from './demo.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 const state = {
   config: null,
@@ -14,6 +14,7 @@ const state = {
   demo: false,
   tab: sessionStorage.getItem('portfel.tab') || 'portfolio',
   charts: [],
+  range: sessionStorage.getItem('portfel.range') || 'all',
   loadedAt: 0,
 };
 
@@ -188,7 +189,9 @@ const ICONS = {
 
 const TABS = [
   { id: 'portfolio', label: 'Portfel', render: renderPortfolio },
+  { id: 'charts', label: 'Wykresy', render: renderCharts },
   { id: 'transactions', label: 'Transakcje', render: renderTransactions },
+  { id: 'watchlist', label: 'Obserwowane', render: renderWatchlist },
   { id: 'settings', label: 'Ustawienia', render: renderSettings },
 ];
 
@@ -356,6 +359,202 @@ function positionHtml(p, total) {
       </dl>
     </div>
   </details>`;
+}
+
+// ---------- Wykresy: wartość w czasie i TWR vs benchmarki ----------
+
+const RANGES = [
+  { id: '1m', label: '1M' },
+  { id: '3m', label: '3M' },
+  { id: 'ytd', label: 'YTD' },
+  { id: '1y', label: '1R' },
+  { id: 'all', label: 'Całość' },
+];
+
+function rangeStart(id, first, last) {
+  let from = first;
+  if (id === '1m') from = C.addMonths(last, -1);
+  else if (id === '3m') from = C.addMonths(last, -3);
+  else if (id === '1y') from = C.addMonths(last, -12);
+  else if (id === 'ytd') from = last.slice(0, 4) + '-01-01';
+  return from < first ? first : from;
+}
+
+const compactPln = (v) => nf('c', { notation: 'compact', maximumFractionDigits: 1 }).format(v) + ' zł';
+const pctAxis = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + nf('pa', { maximumFractionDigits: 1 }).format(Math.abs(v * 100)) + '%';
+
+// pionowa linia pod kursorem (crosshair)
+const crosshair = {
+  id: 'crosshair',
+  afterDatasetsDraw(chart) {
+    const a = chart.tooltip && chart.tooltip.getActiveElements();
+    if (!a || !a.length) return;
+    const x = a[0].element.x;
+    const { top, bottom } = chart.chartArea;
+    const ctx = chart.ctx;
+    ctx.save();
+    ctx.strokeStyle = cssVar('--axis');
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
+    ctx.restore();
+  },
+};
+
+function lineChart(canvas, labels, datasets, fmtY, fmtAxis) {
+  return new Chart(canvas, {
+    type: 'line',
+    data: { labels, datasets },
+    plugins: [crosshair],
+    options: {
+      animation: false,
+      maintainAspectRatio: false,
+      spanGaps: true,
+      interaction: { mode: 'index', intersect: false },
+      elements: { point: { radius: 0, hoverRadius: 4, hitRadius: 8 }, line: { borderWidth: 2, tension: 0 } },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            title: (items) => dateStr(items[0].label),
+            label: (ctx) => ` ${ctx.dataset.label}: ${fmtY(ctx.parsed.y)}`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          border: { color: cssVar('--axis') },
+          ticks: {
+            color: cssVar('--text-2'), maxRotation: 0, autoSkip: true, maxTicksLimit: 5,
+            callback(v) { const d = this.getLabelForValue(v); return d.slice(8, 10) + '.' + d.slice(5, 7); },
+          },
+        },
+        y: {
+          grid: { color: cssVar('--grid') },
+          border: { display: false },
+          ticks: { color: cssVar('--text-2'), maxTicksLimit: 5, callback: fmtAxis },
+        },
+      },
+    },
+  });
+}
+
+function legendHtml(items) {
+  return `<ul class="legend">${items.map((i) => `<li><i class="swatch" style="background:${i.color}${i.dashed ? ';opacity:.6' : ''}"></i>${esc(i.label)}${i.value != null ? `: <strong style="margin-left:4px">${i.value}</strong>` : ''}</li>`).join('')}</ul>`;
+}
+
+function renderCharts() {
+  const txs = state.data.transactions;
+  if (txs.length === 0) {
+    main.innerHTML = '<div class="card empty"><p>Wykresy pojawią się po dodaniu transakcji.</p></div>';
+    return;
+  }
+  const history = C.portfolioHistory(txs, instruments(), state.prices, today());
+  if (history.length === 0) { main.innerHTML = '<div class="card empty"><p>Brak danych.</p></div>'; return; }
+  const first = history[0].date, last = history[history.length - 1].date;
+  const from = rangeStart(state.range, first, last);
+  const hist = history.filter((h) => h.date >= from);
+  const dates = hist.map((h) => h.date);
+
+  const twrAll = C.twrSeries(history);
+  const twr = C.rebase(twrAll, from);
+  const m = C.createMarket(state.prices);
+  const benches = (state.config.benchmarks || []).map((b, i) => {
+    const inst = instrument(b.symbol) || { currency: 'USD' };
+    const all = C.benchmarkSeries(m, b.symbol, inst.currency, history.map((h) => h.date));
+    return { ...b, color: `var(--series-${i + 2})`, cssColor: cssVar(`--series-${i + 2}`), series: C.rebase(all, from) };
+  });
+  const lastOf = (s) => { for (let i = s.length - 1; i >= 0; i--) if (s[i].twr !== null) return s[i].twr; return null; };
+  const lastH = hist[hist.length - 1];
+  const firstH = hist[0];
+  const prev = history[history.indexOf(firstH) - 1];
+  const investedBefore = prev ? prev.invested : 0;
+  const valueBefore = prev ? prev.value : 0;
+
+  main.innerHTML = `
+    <div class="chips" role="group" aria-label="Zakres">${RANGES.map((r) => `<button type="button" class="chip" data-range="${r.id}" aria-pressed="${r.id === state.range}">${r.label}</button>`).join('')}</div>
+
+    <section class="card">
+      <h2>Wartość portfela</h2>
+      <p class="hero" style="font-size:26px">${money(lastH.value)}</p>
+      <p class="small muted" style="margin:2px 0 10px">Od ${dateStr(firstH.date)}: wpłaty netto ${signed(lastH.invested - investedBefore)} · wynik <span class="${cls((lastH.value - valueBefore) - (lastH.invested - investedBefore))}">${signed((lastH.value - valueBefore) - (lastH.invested - investedBefore))}</span></p>
+      <div class="chart-box"><canvas id="value-chart" role="img" aria-label="Wykres wartości portfela w czasie"></canvas></div>
+      ${legendHtml([{ label: 'Wartość', color: 'var(--series-1)' }, { label: 'Wpłacony kapitał (netto)', color: 'var(--text-2)', dashed: true }])}
+    </section>
+
+    <section class="card">
+      <h2>Stopa zwrotu (TWR) vs benchmarki</h2>
+      ${legendHtml([{ label: 'Portfel', color: 'var(--series-1)', value: pct(lastOf(twr)) },
+        ...benches.map((b) => ({ label: b.name, color: b.color, value: pct(lastOf(b.series)) }))])}
+      <div class="chart-box" style="margin-top:8px"><canvas id="twr-chart" role="img" aria-label="Wykres stopy zwrotu portfela i benchmarków"></canvas></div>
+      <details class="table-view"><summary>Pokaż tabelę</summary>
+        <table class="data"><thead><tr><th>Data</th><th>Portfel</th>${benches.map((b) => `<th>${esc(b.name)}</th>`).join('')}</tr></thead><tbody>
+        ${monthEnds(dates).map((d) => {
+          const i = dates.indexOf(d);
+          return `<tr><td>${dateStr(d)}</td><td>${pct(twr[i].twr)}</td>${benches.map((b) => `<td>${b.series[i].twr === null ? '–' : pct(b.series[i].twr)}</td>`).join('')}</tr>`;
+        }).join('')}
+        </tbody></table>
+      </details>
+      <p class="note">TWR liczony dzień po dniu w PLN – dopłaty i wypłaty nie wpływają na wynik. Benchmarki: ${benches.map((b) => `${esc(b.name)} = ${esc((instrument(b.symbol) || {}).ticker || b.symbol)}`).join(', ')}, przeliczone na PLN po kursie z danego dnia. Zakres liczony od ${dateStr(from)}.</p>
+    </section>`;
+
+  if (!window.Chart) return;
+  state.charts.push(lineChart($('#value-chart'), dates, [
+    { label: 'Wartość', data: hist.map((h) => h.value), borderColor: cssVar('--series-1'), backgroundColor: cssVar('--series-1') },
+    { label: 'Wpłacony kapitał', data: hist.map((h) => h.invested), borderColor: cssVar('--text-2'), backgroundColor: cssVar('--text-2'), borderDash: [5, 4], borderWidth: 1.5 },
+  ], (v) => money(v), compactPln));
+  state.charts.push(lineChart($('#twr-chart'), dates, [
+    { label: 'Portfel', data: twr.map((p) => p.twr), borderColor: cssVar('--series-1'), backgroundColor: cssVar('--series-1') },
+    ...benches.map((b) => ({ label: b.name, data: b.series.map((p) => p.twr), borderColor: b.cssColor, backgroundColor: b.cssColor })),
+  ], (v) => pct(v), pctAxis));
+}
+
+/** Ostatni dzień każdego miesiąca w danych + ostatnia data (do tabeli). */
+function monthEnds(dates) {
+  const out = [];
+  for (let i = 0; i < dates.length; i++) {
+    if (i === dates.length - 1 || dates[i + 1].slice(0, 7) !== dates[i].slice(0, 7)) out.push(dates[i]);
+  }
+  return out.reverse();
+}
+
+// ---------- Obserwowane (watchlista) ----------
+
+function renderWatchlist() {
+  const held = new Set(Object.values(C.computeHoldings(state.data.transactions)).filter((h) => h.qty > 0).map((h) => h.symbol));
+  const watched = state.data.watchlist.filter((s) => instrument(s));
+  const candidates = instruments().filter((i) => !held.has(i.symbol) && !watched.includes(i.symbol));
+  const start = state.config.startDate;
+  const groupLabel = { core: 'Core', satellite: 'Satellite', benchmark: 'Benchmark', watchlist: 'Obserwowany' };
+
+  const rows = watched.map((sym) => {
+    const i = instrument(sym);
+    const idx = C.createMarket(state.prices).series(sym);
+    const lastP = idx && idx.dates.length ? { date: idx.dates[idx.dates.length - 1], value: idx.values[idx.values.length - 1] } : null;
+    const d1 = lastP && idx.dates.length > 1 ? idx.values[idx.values.length - 1] / idx.values[idx.values.length - 2] - 1 : null;
+    const m1 = lastP ? C.change(idx, C.addMonths(lastP.date, -1), lastP.date) : null;
+    const s0 = lastP ? C.change(idx, idx.dates[0] > start ? idx.dates[0] : start, lastP.date) : null;
+    const f = lastP && i.currency !== 'PLN' ? C.createMarket(state.prices).fx(i.currency, lastP.date) : null;
+    const chg = (v) => (v === null || !Number.isFinite(v) ? '–' : `<span class="${cls(v * 100)}">${arrow(v * 100)}${pct(v)}</span>`);
+    return `<div class="card">
+      <div class="alloc-head"><span>${esc(i.ticker)} <span class="muted small">${esc(i.exchange || '')}</span>
+        ${held.has(sym) ? '<span class="badge badge-group">w portfelu</span>' : ''}</span>
+        <span>${lastP ? money(lastP.value, i.currency) : '–'}</span></div>
+      <div class="small muted" style="margin-bottom:8px">${esc(i.name)} · ${groupLabel[i.group] || ''}${lastP ? ` · ${dateStr(lastP.date)}` : ' · brak kursów'}${f ? ` · ≈ ${money(lastP.value * f.value)}` : ''}</div>
+      <dl class="kv"><dt>1 dzień</dt><dd>${chg(d1)}</dd><dt>1 miesiąc</dt><dd>${chg(m1)}</dd><dt>Od ${dateStr(start)}</dt><dd>${chg(s0)}</dd></dl>
+      <button type="button" class="link-btn" style="padding-left:0" data-unwatch="${esc(sym)}">Usuń z obserwowanych</button>
+    </div>`;
+  }).join('');
+
+  main.innerHTML = `
+    ${rows || '<div class="card empty"><p>Nie obserwujesz jeszcze żadnych instrumentów.</p></div>'}
+    <section class="card">
+      <h2>Dodaj do obserwowanych</h2>
+      ${candidates.length ? `<label class="field"><span>Instrument spoza portfela</span><select id="watch-select">
+        ${candidates.map((i) => `<option value="${esc(i.symbol)}">${esc(i.ticker)} – ${esc(i.name)}</option>`).join('')}</select></label>
+        <button class="btn btn-block" data-act="watch-add">Obserwuj</button>` : '<p class="small muted">Wszystkie dostępne instrumenty są już w portfelu lub na liście.</p>'}
+      <p class="note">Lista obserwowanych jest zapisana tylko na tym urządzeniu. Aby obserwować nowy ticker, dopisz go do <code>data/instruments.json</code> z <code>"group": "watchlist"</code> (każdy to +1 zapytanie dziennie do Alpha Vantage, limit 25) – instrukcja w README.</p>
+    </section>`;
 }
 
 // ---------- Transakcje ----------
@@ -602,6 +801,20 @@ document.addEventListener('click', (e) => {
   if (tabBtn) { setTab(tabBtn.dataset.tab); return; }
   const edit = e.target.closest('[data-edit]');
   if (edit) { openTxDialog(edit.dataset.edit); return; }
+  const rangeBtn = e.target.closest('[data-range]');
+  if (rangeBtn) {
+    state.range = rangeBtn.dataset.range;
+    sessionStorage.setItem('portfel.range', state.range);
+    render();
+    return;
+  }
+  const unwatch = e.target.closest('[data-unwatch]');
+  if (unwatch) {
+    state.data.watchlist = state.data.watchlist.filter((s) => s !== unwatch.dataset.unwatch);
+    persist();
+    render();
+    return;
+  }
   const actEl = e.target.closest('[data-act]');
   if (!actEl) return;
   const act = actEl.dataset.act;
