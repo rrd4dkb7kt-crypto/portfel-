@@ -1,0 +1,9 @@
+{
+  "Meta Data": { "1: Symbol": "TEST", "2: Indicator": "Simple Moving Average (SMA)" },
+  "Technical Analysis: SMA": {
+    "2025-10-22": { "SMA": "104.0000" },
+    "2025-10-21": { "SMA": "102.5000" },
+    "2025-10-20": { "SMA": "100.0000" },
+    "2025-10-10": { "SMA": "95.0000" }
+  }
+}
