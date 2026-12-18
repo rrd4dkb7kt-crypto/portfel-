@@ -1,0 +1,23 @@
+{
+  "startDate": "2025-10-20",
+  "baseCurrency": "PLN",
+  "fx": [
+    { "id": "USDPLN", "from": "USD", "to": "PLN" },
+    { "id": "EURPLN", "from": "EUR", "to": "PLN" }
+  ],
+  "instruments": [
+    { "symbol": "SPXS.LON", "ticker": "SPXS", "name": "Invesco S&P 500 UCITS ETF", "exchange": "LSE", "currency": "USD", "group": "core" },
+    { "symbol": "EIMI.LON", "ticker": "EIMI", "name": "iShares Core MSCI EM IMI UCITS ETF", "exchange": "LSE", "currency": "USD", "group": "core" },
+    { "symbol": "ASML.AMS", "ticker": "ASML", "name": "ASML Holding", "exchange": "Euronext Amsterdam", "currency": "EUR", "group": "satellite" },
+    { "symbol": "GOOGL", "ticker": "GOOGL", "name": "Alphabet (klasa A)", "exchange": "Nasdaq", "currency": "USD", "group": "satellite" },
+    { "symbol": "NVDA", "ticker": "NVDA", "name": "Nvidia", "exchange": "Nasdaq", "currency": "USD", "group": "satellite" },
+    { "symbol": "SMSN.LON", "ticker": "SMSN", "name": "Samsung Electronics (GDR)", "exchange": "LSE", "currency": "USD", "group": "satellite" },
+    { "symbol": "URTH", "ticker": "URTH", "name": "iShares MSCI World ETF", "exchange": "NYSE Arca", "currency": "USD", "group": "benchmark" }
+  ],
+  "benchmarks": [
+    { "id": "sp500", "name": "S&P 500", "symbol": "SPXS.LON" },
+    { "id": "msciworld", "name": "MSCI World", "symbol": "URTH" }
+  ],
+  "_watchlist_help": "Instrumenty do obserwowania dodawaj do listy instruments z \"group\": \"watchlist\". Każdy to +1 zapytanie dziennie (limit 25).",
+  "maxRequestsPerRun": 25
+}

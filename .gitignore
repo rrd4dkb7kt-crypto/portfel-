@@ -1,0 +1,8 @@
+# Prywatne dane – nigdy nie commitować
+portfel-kopia-*.json
+*.backup.json
+backup*/
+.env
+.env.*
+node_modules/
+.DS_Store

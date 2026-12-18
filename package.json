@@ -1,0 +1,9 @@
+{
+  "name": "portfel",
+  "private": true,
+  "type": "module",
+  "description": "Portfel – PWA do śledzenia portfela (dane tylko lokalnie)",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}
