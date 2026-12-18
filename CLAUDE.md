@@ -32,3 +32,5 @@ demo są fikcyjne i generowane w kodzie (`js/demo.js`). Przykładowe dane do tes
 ## Praca
 - Przed każdym commitem: `npm test` (testy bez zależności, `node --test`).
 - Obliczenia są w `js/calc.js` (czyste funkcje, testowane w Node).
+- Po każdej zmianie plików aplikacji podbij `VERSION` w `sw.js` (inaczej urządzenia zostaną przy starej wersji z cache).
+- Ikony: `NODE_PATH=$(npm root -g) node scripts/make-icons.mjs` (Playwright, tylko lokalnie).
