@@ -134,3 +134,10 @@ test('planRequests używa tylko darmowych funkcji', () => {
   assert.ok(!fns.some((f) => f && /ADJUSTED/.test(f)));
   assert.ok(!fns.includes('full'));
 });
+
+test('backfill zapisuje przyczynę użycia źródła zapasowego', async () => {
+  const fetchJson = fakeFetch({ 'TIME_SERIES_WEEKLY:AAA.LON': fx('av-weekly'), 'TIME_SERIES_WEEKLY:BBB': fx('av-weekly'), 'FX_WEEKLY:USDPLN': fx('av-fx-weekly'), 'FX_DAILY:USDPLN': fx('av-fx-daily') });
+  const prices = { series: {}, status: {} };
+  await run(base({ mode: 'backfill', prices, fetchJson }));
+  assert.match(prices.status['AAA.LON'].fallbackReason, /SMA: Invalid API call/);
+});
