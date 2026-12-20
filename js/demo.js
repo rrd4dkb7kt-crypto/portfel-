@@ -73,5 +73,5 @@ export function demoData(config, prices) {
   add(40, 'SMSN.LON', 'buy', 6, 19);
   add(90, 'NVDA', 'sell', 20, 19);
   add(120, 'GOOGL', 'buy', 10, 19);
-  return { transactions, settings: { targetCore: 60 }, watchlist: ['URTH'] };
+  return { transactions, settings: { targetCore: 60 }, watchlist: ['URTH'], cash: { amount: 1520.4, updatedAt: new Date().toISOString() } };
 }

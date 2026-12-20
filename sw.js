@@ -1,6 +1,7 @@
-// Service worker: network-first dla kursów i listy instrumentów, cache-first dla reszty.
-// Zmień VERSION przy każdej zmianie plików aplikacji, aby urządzenia pobrały nową wersję.
-const VERSION = 'portfel-v4';
+// Service worker: network-first dla wszystkiego – przy dostępie do sieci zawsze najnowsza
+// wersja aplikacji i kursów; pamięć podręczna służy do pracy offline.
+// Zmień VERSION przy każdej zmianie plików aplikacji (odświeża zapis offline).
+const VERSION = 'portfel-v5';
 const SHELL = [
   './',
   'index.html',
@@ -17,7 +18,6 @@ const SHELL = [
   'data/instruments.json',
   'data/prices.json',
 ];
-const NETWORK_FIRST = ['data/prices.json', 'data/instruments.json'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -36,32 +36,16 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-
-  if (NETWORK_FIRST.some((p) => url.pathname.endsWith('/' + p))) {
-    event.respondWith(
-      fetch(req, { cache: 'no-cache' })
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(VERSION).then((c) => c.put(url.pathname, copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match(url.pathname).then((r) => r || Response.error()))
-    );
-    return;
-  }
-
+  const key = url.origin + url.pathname; // bez ?query
   event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
+    fetch(req, { cache: 'no-cache' })
+      .then((res) => {
         if (res.ok && res.type === 'basic') {
           const copy = res.clone();
-          caches.open(VERSION).then((c) => c.put(req, copy));
+          caches.open(VERSION).then((c) => c.put(key, copy));
         }
         return res;
-      }).catch(() => (req.mode === 'navigate' ? caches.match('index.html') : Response.error()));
-    })
+      })
+      .catch(() => caches.match(key).then((r) => r || (req.mode === 'navigate' ? caches.match(url.origin + new URL('./', self.location).pathname) : null)).then((r) => r || Response.error()))
   );
 });
