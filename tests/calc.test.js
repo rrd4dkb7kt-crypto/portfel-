@@ -221,3 +221,12 @@ test('split: TWR benchmarku nie pokazuje fałszywego spadku o 99%', () => {
   const b = benchmarkSeries(createMarket(prices), 'AAA.LON', 'USD', ['2025-12-12', '2025-12-19']);
   close(b[1].twr, 13.62 / 13.583 - 1);
 });
+
+test('split: transakcja sprzed pierwszego notowania w danych – skala rozpoznana po pierwszym kursie', () => {
+  const { applied } = adjustPrices(rawPrices, splits);
+  const early = tx({ date: '2025-10-20', qty: 6.15, price: 13.3184, fx: 3.5754 }); // już w nowej skali
+  const earlyOld = tx({ date: '2025-10-20', qty: 1, price: 1330, fx: 3.5754 }); // w starej skali
+  const adj = adjustTransactions([early, earlyOld], applied, rawPrices);
+  assert.equal(adj[0], early);
+  assert.equal(adj[1].qty, 100);
+});

@@ -1,6 +1,6 @@
 // Service worker: network-first dla kursów i listy instrumentów, cache-first dla reszty.
 // Zmień VERSION przy każdej zmianie plików aplikacji, aby urządzenia pobrały nową wersję.
-const VERSION = 'portfel-v3';
+const VERSION = 'portfel-v4';
 const SHELL = [
   './',
   'index.html',
