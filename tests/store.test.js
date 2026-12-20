@@ -22,3 +22,13 @@ test('import odrzuca złe pliki', () => {
   const unknown = exportPayload({ transactions: [{ ...t, symbol: 'XYZ' }] });
   assert.match(parseImport(JSON.stringify(unknown), instruments).error, /nieznany/);
 });
+
+test('wolne środki: zapis w kopii i odrzucenie złych wartości', () => {
+  const payload = exportPayload({ transactions: [t], cash: { amount: 365.7, updatedAt: '2026-12-20T20:00:00Z' } });
+  const res = parseImport(JSON.stringify(payload), instruments);
+  assert.deepEqual(res.data.cash, { amount: 365.7, updatedAt: '2026-12-20T20:00:00Z' });
+  const old = exportPayload({ transactions: [t] }); // kopia bez gotówki (starsza wersja)
+  assert.deepEqual(parseImport(JSON.stringify(old), instruments).data.cash, { amount: 0, updatedAt: null });
+  const bad = exportPayload({ transactions: [], cash: { amount: -5 } });
+  assert.equal(parseImport(JSON.stringify(bad), instruments).data.cash.amount, 0);
+});

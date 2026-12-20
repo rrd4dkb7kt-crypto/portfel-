@@ -9,7 +9,16 @@ export const FORMAT = 'portfel-kopia';
 export const FORMAT_VERSION = 1;
 
 export function emptyData() {
-  return { transactions: [], settings: { targetCore: 60 }, watchlist: [] };
+  return { transactions: [], settings: { targetCore: 60 }, watchlist: [], cash: { amount: 0, updatedAt: null } };
+}
+
+/** Wolne środki na rachunku (PLN). */
+function normalizeCash(c) {
+  const amount = c && Number(c.amount);
+  return {
+    amount: Number.isFinite(amount) && amount >= 0 ? amount : 0,
+    updatedAt: c && typeof c.updatedAt === 'string' ? c.updatedAt : null,
+  };
 }
 
 function normalize(d) {
@@ -19,6 +28,7 @@ function normalize(d) {
     transactions: Array.isArray(d.transactions) ? d.transactions : [],
     settings: { ...base.settings, ...(d.settings || {}) },
     watchlist: Array.isArray(d.watchlist) ? d.watchlist.filter((s) => typeof s === 'string') : [],
+    cash: normalizeCash(d.cash),
   };
 }
 

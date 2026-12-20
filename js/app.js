@@ -4,7 +4,7 @@ import * as C from './calc.js';
 import * as S from './store.js';
 import { demoPrices, demoData } from './demo.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 
 const state = {
   config: null,
@@ -248,13 +248,15 @@ function renderPortfolio() {
   const closed = all.filter((p) => p.qty === 0);
   if (state.data.transactions.length === 0) {
     main.innerHTML = `<div class="card empty">
-      <p>Nie masz jeszcze żadnych transakcji.</p>
+      <p>Nie masz jeszcze żadnych transakcji.${state.data.cash.amount > 0 ? `<br>Wolne środki: <strong>${money(state.data.cash.amount)}</strong>` : ''}</p>
       <div class="btn-row"><button class="btn btn-primary" data-act="add-tx">Dodaj transakcję</button>
       <button class="btn" data-act="goto-settings">Import / tryb demo</button></div></div>`;
     return;
   }
   const s = C.summarize(all);
   const a = C.allocation(open, state.data.settings.targetCore);
+  const cash = state.data.cash.amount;
+  const total = s.valuePln + cash;
 
   const groupHtml = (group, title) => {
     const list = open.filter((p) => p.group === group).sort((x, y) => y.valuePln - x.valuePln);
@@ -267,9 +269,12 @@ function renderPortfolio() {
     <div class="top-grid">
       <section class="card" aria-labelledby="sum-h">
         <h2 id="sum-h">Wartość portfela</h2>
-        <p class="hero">${money(s.valuePln)}</p>
+        <p class="hero">${money(total)}</p>
         <p class="hero-sub ${cls(s.plPln)}">${arrow(s.plPln)}${signed(s.plPln)} (${pct(s.plPct)})</p>
         <dl class="kv">
+          <dt>Inwestycje</dt><dd>${money(s.valuePln)}</dd>
+          <dt>Wolne środki <button type="button" class="inline-link" data-act="edit-cash">zmień</button></dt><dd>${money(cash)}${total > 0 ? ` <span class="muted small">(${share(cash / total)})</span>` : ''}</dd>
+          <div class="sep"></div>
           <dt>Wpływ cen</dt><dd class="${cls(s.priceEffectPln)}">${signed(s.priceEffectPln)}</dd>
           <dt>Wpływ kursów walut</dt><dd class="${cls(s.fxEffectPln)}">${signed(s.fxEffectPln)}</dd>
           <div class="sep"></div>
@@ -285,7 +290,7 @@ function renderPortfolio() {
     ${closed.length ? `<h2 class="section-title"><span>Zamknięte pozycje</span></h2>
       <div class="card"><dl class="kv">${closed.map((p) => `<dt>${esc(p.instrument.ticker)}</dt><dd class="${cls(p.realizedPln)}">${signed(p.realizedPln)}</dd>`).join('')}</dl>
       <p class="note">Zysk zrealizowany w PLN (po prowizjach).</p></div>` : ''}
-    <p class="note">Zysk/strata dotyczy otwartych pozycji. Średnia cena zawiera prowizje zakupu. Wpływ cen + wpływ kursów walut = zysk/strata w PLN.</p>`;
+    <p class="note">Wartość portfela = inwestycje + wolne środki. Zysk/strata i podział core/satellite dotyczą inwestycji (otwartych pozycji). Średnia cena zawiera prowizje zakupu. Wpływ cen + wpływ kursów walut = zysk/strata w PLN.</p>`;
 
   drawAllocation(a);
 }
@@ -505,11 +510,12 @@ function renderCharts() {
     <div class="chips" role="group" aria-label="Zakres">${RANGES.map((r) => `<button type="button" class="chip" data-range="${r.id}" aria-pressed="${r.id === state.range}">${r.label}</button>`).join('')}</div>
 
     <section class="card">
-      <h2>Wartość portfela</h2>
+      <h2>Wartość inwestycji</h2>
       <p class="hero" style="font-size:26px">${money(lastH.value)}</p>
       <p class="small muted" style="margin:2px 0 10px">Od ${dateStr(firstH.date)}: wpłaty netto ${signed(lastH.invested - investedBefore)} · wynik <span class="${cls((lastH.value - valueBefore) - (lastH.invested - investedBefore))}">${signed((lastH.value - valueBefore) - (lastH.invested - investedBefore))}</span></p>
       <div class="chart-box"><canvas id="value-chart" role="img" aria-label="Wykres wartości portfela w czasie"></canvas></div>
       ${legendHtml([{ label: 'Wartość', color: 'var(--series-1)' }, { label: 'Wpłacony kapitał (netto)', color: 'var(--text-2)', dashed: true }])}
+      <p class="note">Bez wolnych środków – aplikacja zna tylko ich bieżące saldo, nie historię.</p>
     </section>
 
     <section class="card">
@@ -749,6 +755,16 @@ function renderSettings() {
   }).join('');
   main.innerHTML = `
     <section class="card">
+      <h2>Wolne środki</h2>
+      <form id="cash-form" novalidate>
+        <label class="field"><span>Gotówka na rachunku maklerskim (PLN)</span>
+          <input name="cash" inputmode="decimal" autocomplete="off" value="${state.data.cash.amount ? String(state.data.cash.amount).replace('.', ',') : ''}" placeholder="0,00"></label>
+        <button type="submit" class="btn btn-block">Zapisz wolne środki</button>
+      </form>
+      <p class="note">${state.data.cash.updatedAt ? `Zaktualizowano: ${dateTimeStr(state.data.cash.updatedAt)}. ` : ''}Doliczane do wartości portfela. Zaktualizuj po wpłacie, wypłacie lub transakcji.</p>
+    </section>
+
+    <section class="card">
       <h2>Cel alokacji</h2>
       <label class="field"><span id="target-label">Core ${tc}% / Satellite ${100 - tc}%</span>
         <input type="range" min="0" max="100" step="5" value="${tc}" name="targetCore" aria-describedby="target-label"></label>
@@ -855,6 +871,7 @@ document.addEventListener('click', (e) => {
   else if (act === 'delete-tx') {
     if (editingId) deleteTx(editingId);
   } else if (act === 'goto-settings') setTab('settings');
+  else if (act === 'edit-cash') openCashDialog();
   else if (act === 'export') exportData();
   else if (act === 'import') $('#import-file').click();
   else if (act === 'reload-prices') loadPrices().then(() => { applyModeKeepData(); render(); toast('Odświeżono kursy'); });
@@ -869,6 +886,47 @@ document.addEventListener('click', (e) => {
 });
 
 let editingId = null;
+
+function saveCash(input) {
+  const v = input.trim() === '' ? 0 : C.parseDecimal(input);
+  if (!(v >= 0)) { alert('Podaj kwotę wolnych środków, np. 365,70.'); return false; }
+  state.data.cash = { amount: Math.round(v * 100) / 100, updatedAt: new Date().toISOString() };
+  persist();
+  render();
+  toast('Zapisano wolne środki');
+  return true;
+}
+
+function openCashDialog() {
+  const dlg = $('#tx-dialog');
+  editingId = null;
+  dlg.innerHTML = `
+    <form id="cash-dialog-form" novalidate>
+      <div class="dialog-head">
+        <button type="button" class="link-btn" data-act="close-dialog">Anuluj</button>
+        <h2 id="tx-dialog-title">Wolne środki</h2>
+        <button type="submit" class="link-btn">Zapisz</button>
+      </div>
+      <div class="dialog-body">
+        <label class="field"><span>Gotówka na rachunku maklerskim (PLN)</span>
+          <input name="cash" inputmode="decimal" autocomplete="off" value="${state.data.cash.amount ? String(state.data.cash.amount).replace('.', ',') : ''}" placeholder="0,00"></label>
+        <p class="note">Doliczane do wartości portfela.</p>
+      </div>
+    </form>`;
+  $('#cash-dialog-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (saveCash(e.target.cash.value)) dlg.close();
+  });
+  dlg.showModal();
+  setTimeout(() => $('#cash-dialog-form input').focus(), 50);
+}
+
+document.addEventListener('submit', (e) => {
+  if (e.target.id === 'cash-form') {
+    e.preventDefault();
+    saveCash(e.target.cash.value);
+  }
+});
 
 document.addEventListener('change', (e) => {
   if (e.target.id === 'import-file' && e.target.files[0]) {
