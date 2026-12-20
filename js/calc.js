@@ -88,6 +88,64 @@ export function createMarket(prices, transactions = []) {
   };
 }
 
+// ---------- podziały akcji/jednostek (split) ----------
+//
+// Alpha Vantage zwraca kursy NIESKORYGOWANE, więc przed datą podziału ceny są w starej skali.
+// Wszystkie obliczenia pracują w skali po podziale: ceny sprzed podziału dzielimy przez ratio,
+// a ilości z transakcji sprzed podziału mnożymy przez ratio (ceny dzielimy).
+
+/**
+ * Zwraca kopię prices z cenami przeliczonymi do skali po podziale oraz listę faktycznie
+ * zastosowanych podziałów. Podział jest stosowany, gdy dane pokazują skok cen (dane surowe)
+ * albo gdy nie ma danych po obu stronach daty podziału. Gdy dane po obu stronach są już
+ * w jednej skali (np. dane skorygowane albo tryb demo) – podział jest pomijany.
+ */
+export function adjustPrices(prices, splits) {
+  const out = { ...(prices || {}), series: { ...((prices && prices.series) || {}) } };
+  const applied = [];
+  for (const sp of splits || []) {
+    const raw = out.series[sp.symbol];
+    const idx = indexSeries(raw || {});
+    const before = pointAt(idx, addDays(sp.date, -1));
+    const after = idx.dates.find((d) => d >= sp.date);
+    let apply = true;
+    if (before && after) {
+      const jump = before.value / raw[after];
+      apply = jump > Math.sqrt(sp.ratio); // np. 1358 → 13,6 przy ratio 100
+    }
+    if (!apply) continue;
+    applied.push(sp);
+    if (raw) {
+      const adj = {};
+      for (const [d, v] of Object.entries(raw)) adj[d] = d < sp.date ? v / sp.ratio : v;
+      out.series[sp.symbol] = adj;
+    }
+  }
+  return { prices: out, applied };
+}
+
+/**
+ * Przelicza transakcje sprzed podziału do skali po podziale. Jeśli cena transakcji jest
+ * bliższa cenie już przeliczonej (broker pokazuje historię po podziale), zostawia ją bez zmian.
+ * rawPrices – kursy surowe (do rozpoznania, w jakiej skali wpisano transakcję).
+ */
+export function adjustTransactions(transactions, applied, rawPrices) {
+  if (!applied || applied.length === 0) return transactions || [];
+  const rawIdx = {};
+  return (transactions || []).map((t) => {
+    let f = 1;
+    for (const sp of applied) {
+      if (sp.symbol !== t.symbol || t.date >= sp.date) continue;
+      const idx = rawIdx[sp.symbol] || (rawIdx[sp.symbol] = indexSeries(((rawPrices && rawPrices.series) || {})[sp.symbol] || {}));
+      const ref = pointAt(idx, t.date);
+      // cena w starej skali (≈ ref) → przelicz; w nowej skali (≈ ref/ratio) → zostaw
+      const looksAdjusted = ref && ref.date < sp.date && Math.abs(Math.log(t.price / (ref.value / sp.ratio))) < Math.abs(Math.log(t.price / ref.value));
+      if (!looksAdjusted) f *= sp.ratio;
+    }
+    return f === 1 ? t : { ...t, qty: t.qty * f, price: t.price / f };
+  });
+}
+
 // ---------- transakcje i pozycje ----------
 
 export function sortTransactions(txs) {

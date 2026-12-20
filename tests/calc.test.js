@@ -173,3 +173,51 @@ test('pomocnicze: pointAt, addMonths, cashFlow', () => {
   assert.equal(addMonths('2025-03-31', -1), '2025-02-28');
   assert.deepEqual(cashFlow({ side: 'sell', qty: 2, price: 10, fx: 4, commission: 1 }), { inflow: 0, outflow: 79 });
 });
+
+// ---------- podziały (split) ----------
+import { adjustPrices, adjustTransactions } from '../js/calc.js';
+
+const splits = [{ symbol: 'AAA.LON', date: '2025-12-15', ratio: 100 }];
+const rawPrices = { series: {
+  USDPLN: { '2025-12-12': 4, '2025-12-19': 4 },
+  'AAA.LON': { '2025-12-12': 1358.3, '2025-12-19': 13.62 },
+} };
+
+test('split: ceny surowe przed podziałem są dzielone przez ratio', () => {
+  const { prices, applied } = adjustPrices(rawPrices, splits);
+  assert.equal(applied.length, 1);
+  close(prices.series['AAA.LON']['2025-12-12'], 13.583);
+  assert.equal(prices.series['AAA.LON']['2025-12-19'], 13.62);
+  assert.equal(rawPrices.series['AAA.LON']['2025-12-12'], 1358.3); // oryginał bez zmian
+});
+
+test('split: dane już w jednej skali (np. demo) – bez korekty', () => {
+  const flat = { series: { 'AAA.LON': { '2025-12-12': 1000, '2025-12-19': 1010 } } };
+  const { prices, applied } = adjustPrices(flat, splits);
+  assert.equal(applied.length, 0);
+  assert.equal(prices.series['AAA.LON']['2025-12-12'], 1000);
+});
+
+test('split: transakcja w starej skali przeliczona, w nowej – bez zmian; wycena i sprzedaż po podziale', () => {
+  const { prices, applied } = adjustPrices(rawPrices, splits);
+  const old = tx({ date: '2025-12-12', qty: 1, price: 1350, fx: 4 });
+  const already = tx({ date: '2025-12-12', qty: 100, price: 13.5, fx: 4 });
+  const after = tx({ date: '2025-12-19', side: 'sell', qty: 150, price: 13.62, fx: 4 });
+  const adj = adjustTransactions([old, already, after], applied, rawPrices);
+  assert.equal(adj[0].qty, 100);
+  close(adj[0].price, 13.5);
+  assert.equal(adj[1].qty, 100);
+  assert.equal(adj[2], after);
+  assert.equal(findOversell(adj), null);
+  const h = computeHoldings(adj)['AAA.LON'];
+  assert.equal(h.qty, 50);
+  const pos = computePositions(adj, instruments, createMarket(prices, adj), '2025-12-19')[0];
+  close(pos.valuePln, 50 * 13.62 * 4);
+  close(pos.avgPrice, 13.5);
+});
+
+test('split: TWR benchmarku nie pokazuje fałszywego spadku o 99%', () => {
+  const { prices } = adjustPrices(rawPrices, splits);
+  const b = benchmarkSeries(createMarket(prices), 'AAA.LON', 'USD', ['2025-12-12', '2025-12-19']);
+  close(b[1].twr, 13.62 / 13.583 - 1);
+});

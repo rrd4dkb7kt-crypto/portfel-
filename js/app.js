@@ -4,7 +4,7 @@ import * as C from './calc.js';
 import * as S from './store.js';
 import { demoPrices, demoData } from './demo.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 const state = {
   config: null,
@@ -128,6 +128,23 @@ function persist() {
   if (!state.demo) S.saveData(state.data);
 }
 
+// Kursy i transakcje przeliczone do skali po podziałach (split) – używane we wszystkich obliczeniach.
+// state.prices i state.data.transactions zostają surowe (tak jak w danych i jak wpisał użytkownik).
+let adjCache = { src: null, prices: null, applied: [] };
+function adjusted() {
+  if (adjCache.src !== state.prices) {
+    const r = C.adjustPrices(state.prices, state.config.splits || []);
+    adjCache = { src: state.prices, prices: r.prices, applied: r.applied };
+  }
+  return adjCache;
+}
+function aPrices() {
+  return adjusted().prices;
+}
+function aTx(list) {
+  return C.adjustTransactions(list, adjusted().applied, state.prices);
+}
+
 function instruments() {
   return state.config.instruments;
 }
@@ -138,7 +155,7 @@ function instrument(symbol) {
   return instruments().find((i) => i.symbol === symbol);
 }
 function market() {
-  return C.createMarket(state.prices, state.data.transactions);
+  return C.createMarket(aPrices(), aTx(state.data.transactions));
 }
 function lastMarketDate() {
   let max = null;
@@ -226,7 +243,7 @@ function setTab(id) {
 
 function renderPortfolio() {
   const d = today();
-  const all = C.computePositions(state.data.transactions, instruments(), market(), d);
+  const all = C.computePositions(aTx(state.data.transactions), instruments(), market(), d);
   const open = all.filter((p) => p.qty > 0);
   const closed = all.filter((p) => p.qty === 0);
   if (state.data.transactions.length === 0) {
@@ -400,34 +417,47 @@ const crosshair = {
   },
 };
 
+// Oś X to prawdziwa skala czasu (dane tygodniowe i dzienne mają proporcjonalne odstępy).
+function dayMs(d) {
+  return Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+}
+function msLabel(v) {
+  const d = new Date(v);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}`;
+}
+
 function lineChart(canvas, labels, datasets, fmtY, fmtAxis) {
+  const xs = labels.map(dayMs);
+  const sets = datasets.map((ds) => ({ ...ds, data: ds.data.map((y, i) => ({ x: xs[i], y })) }));
   return new Chart(canvas, {
     type: 'line',
-    data: { labels, datasets },
+    data: { datasets: sets },
     plugins: [crosshair],
     options: {
       animation: false,
       maintainAspectRatio: false,
       spanGaps: true,
+      parsing: false,
       interaction: { mode: 'index', intersect: false },
       elements: { point: { radius: 0, hoverRadius: 4, hitRadius: 8 }, line: { borderWidth: 2, tension: 0 } },
       plugins: {
         legend: { display: false },
         tooltip: {
           callbacks: {
-            title: (items) => dateStr(items[0].label),
+            title: (items) => dateStr(labels[items[0].dataIndex]),
             label: (ctx) => ` ${ctx.dataset.label}: ${fmtY(ctx.parsed.y)}`,
           },
         },
       },
       scales: {
         x: {
+          type: 'linear',
+          min: xs[0],
+          max: xs[xs.length - 1],
           grid: { display: false },
           border: { color: cssVar('--axis') },
-          ticks: {
-            color: cssVar('--text-2'), maxRotation: 0, autoSkip: true, maxTicksLimit: 5,
-            callback(v) { const d = this.getLabelForValue(v); return d.slice(8, 10) + '.' + d.slice(5, 7); },
-          },
+          ticks: { color: cssVar('--text-2'), maxRotation: 0, autoSkip: true, maxTicksLimit: 5, callback: msLabel },
         },
         y: {
           grid: { color: cssVar('--grid') },
@@ -449,7 +479,7 @@ function renderCharts() {
     main.innerHTML = '<div class="card empty"><p>Wykresy pojawią się po dodaniu transakcji.</p></div>';
     return;
   }
-  const history = C.portfolioHistory(txs, instruments(), state.prices, today());
+  const history = C.portfolioHistory(aTx(txs), instruments(), aPrices(), today());
   if (history.length === 0) { main.innerHTML = '<div class="card empty"><p>Brak danych.</p></div>'; return; }
   const first = history[0].date, last = history[history.length - 1].date;
   const from = rangeStart(state.range, first, last);
@@ -458,7 +488,7 @@ function renderCharts() {
 
   const twrAll = C.twrSeries(history);
   const twr = C.rebase(twrAll, from);
-  const m = C.createMarket(state.prices);
+  const m = C.createMarket(aPrices());
   const benches = (state.config.benchmarks || []).map((b, i) => {
     const inst = instrument(b.symbol) || { currency: 'USD' };
     const all = C.benchmarkSeries(m, b.symbol, inst.currency, history.map((h) => h.date));
@@ -521,7 +551,7 @@ function monthEnds(dates) {
 // ---------- Obserwowane (watchlista) ----------
 
 function renderWatchlist() {
-  const held = new Set(Object.values(C.computeHoldings(state.data.transactions)).filter((h) => h.qty > 0).map((h) => h.symbol));
+  const held = new Set(Object.values(C.computeHoldings(aTx(state.data.transactions))).filter((h) => h.qty > 0).map((h) => h.symbol));
   const watched = state.data.watchlist.filter((s) => instrument(s));
   const candidates = instruments().filter((i) => !held.has(i.symbol) && !watched.includes(i.symbol));
   const start = state.config.startDate;
@@ -529,12 +559,12 @@ function renderWatchlist() {
 
   const rows = watched.map((sym) => {
     const i = instrument(sym);
-    const idx = C.createMarket(state.prices).series(sym);
+    const idx = C.createMarket(aPrices()).series(sym);
     const lastP = idx && idx.dates.length ? { date: idx.dates[idx.dates.length - 1], value: idx.values[idx.values.length - 1] } : null;
     const d1 = lastP && idx.dates.length > 1 ? idx.values[idx.values.length - 1] / idx.values[idx.values.length - 2] - 1 : null;
     const m1 = lastP ? C.change(idx, C.addMonths(lastP.date, -1), lastP.date) : null;
     const s0 = lastP ? C.change(idx, idx.dates[0] > start ? idx.dates[0] : start, lastP.date) : null;
-    const f = lastP && i.currency !== 'PLN' ? C.createMarket(state.prices).fx(i.currency, lastP.date) : null;
+    const f = lastP && i.currency !== 'PLN' ? C.createMarket(aPrices()).fx(i.currency, lastP.date) : null;
     const chg = (v) => (v === null || !Number.isFinite(v) ? '–' : `<span class="${cls(v * 100)}">${arrow(v * 100)}${pct(v)}</span>`);
     return `<div class="card">
       <div class="alloc-head"><span>${esc(i.ticker)} <span class="muted small">${esc(i.exchange || '')}</span>
@@ -630,7 +660,9 @@ function openTxDialog(id = null) {
     const date = form.date.value;
     const m = C.createMarket(state.prices);
     const mp = C.isDate(date) ? m.marketPrice(inst.symbol, date) : null;
-    $('#price-hint').textContent = mp ? `Zamknięcie ${dateStr(mp.date)}: ${money(mp.value, cur)}` : '';
+    const sp = (state.config.splits || []).find((x) => x.symbol === inst.symbol && C.isDate(date) && date < x.date);
+    $('#price-hint').textContent = (mp ? `Zamknięcie ${dateStr(mp.date)}: ${money(mp.value, cur)}. ` : '')
+      + (sp ? `Przed ${dateStr(sp.date)} był podział 1:${sp.ratio} – możesz wpisać ilość i cenę sprzed podziału albo już przeliczone, aplikacja rozpozna skalę.` : '');
     if (cur === 'PLN') {
       form.fx.value = '1'; form.fx.readOnly = true; $('#fx-label').textContent = 'Kurs'; $('#fx-hint').textContent = '';
     } else {
@@ -669,7 +701,7 @@ function openTxDialog(id = null) {
       commission: form.commission.value.trim() === '' ? 0 : C.parseDecimal(form.commission.value),
       fx: C.parseDecimal(form.fx.value),
     };
-    const errors = C.validateTransaction(tx, state.data.transactions, portfolioInstruments());
+    const errors = C.validateTransaction(aTx([tx])[0], aTx(state.data.transactions), portfolioInstruments());
     const box = $('#tx-errors');
     if (errors.length) {
       box.innerHTML = `<ul>${errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
@@ -692,7 +724,7 @@ function openTxDialog(id = null) {
 
 function deleteTx(id) {
   const rest = state.data.transactions.filter((t) => t.id !== id);
-  const err = C.findOversell(rest);
+  const err = C.findOversell(aTx(rest));
   if (err) {
     alert('Nie można usunąć tej transakcji: ' + err + ' Najpierw usuń lub zmień późniejszą sprzedaż.');
     return;
@@ -784,7 +816,7 @@ async function importData(file) {
   const text = await file.text();
   const res = S.parseImport(text, portfolioInstruments());
   if (res.error) { alert(res.error); return; }
-  const err = C.findOversell(res.data.transactions);
+  const err = C.findOversell(aTx(res.data.transactions));
   if (err) { alert('Plik zawiera niespójne transakcje: ' + err); return; }
   const cur = state.data.transactions.length;
   if (!confirm(`Zastąpić obecne dane (${txCount(cur)}) danymi z pliku (${txCount(res.data.transactions.length)})?`)) return;

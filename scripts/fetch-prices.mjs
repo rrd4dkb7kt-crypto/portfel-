@@ -181,8 +181,11 @@ export async function run({ mode, config, prices, apiKey, fetchJson, sleep, dela
         status.lastSuccess = now().toISOString();
         status.source = req.params.function;
         status.lastError = null;
+        // dlaczego użyto źródła zapasowego (np. SMA niedostępne) – do diagnozy
+        if (errors.length) status.fallbackReason = errors.join(' | ').slice(0, 500);
+        else delete status.fallbackReason;
         summary.ok.push({ key, added, source: req.params.function });
-        log(`OK   ${key}: +${added} (${req.params.function})`);
+        log(`OK   ${key}: +${added} (${req.params.function})${errors.length ? ` – wcześniej: ${errors.join(' | ')}` : ''}`);
         done = true;
         break;
       } catch (e) {

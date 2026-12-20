@@ -18,6 +18,9 @@
     { "id": "sp500", "name": "S&P 500", "symbol": "SPXS.LON" },
     { "id": "msciworld", "name": "MSCI World", "symbol": "URTH" }
   ],
+  "splits": [
+    { "symbol": "SPXS.LON", "date": "2025-12-15", "ratio": 100, "note": "Podział jednostek 1:100 (pierwszy dzień notowań po podziale)" }
+  ],
   "_watchlist_help": "Instrumenty do obserwowania dodawaj do listy instruments z \"group\": \"watchlist\". Każdy to +1 zapytanie dziennie (limit 25).",
   "maxRequestsPerRun": 25
 }
