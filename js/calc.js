@@ -137,7 +137,9 @@ export function adjustTransactions(transactions, applied, rawPrices) {
     for (const sp of applied) {
       if (sp.symbol !== t.symbol || t.date >= sp.date) continue;
       const idx = rawIdx[sp.symbol] || (rawIdx[sp.symbol] = indexSeries(((rawPrices && rawPrices.series) || {})[sp.symbol] || {}));
-      const ref = pointAt(idx, t.date);
+      // kurs odniesienia: ostatni przed datą transakcji, a gdy brak – pierwszy znany przed podziałem
+      let ref = pointAt(idx, t.date);
+      if (!ref && idx.dates.length && idx.dates[0] < sp.date) ref = { date: idx.dates[0], value: idx.values[0] };
       // cena w starej skali (≈ ref) → przelicz; w nowej skali (≈ ref/ratio) → zostaw
       const looksAdjusted = ref && ref.date < sp.date && Math.abs(Math.log(t.price / (ref.value / sp.ratio))) < Math.abs(Math.log(t.price / ref.value));
       if (!looksAdjusted) f *= sp.ratio;
